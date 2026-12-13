@@ -1,3 +1,5 @@
+import os.path
+import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -6,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from pipeline_init.config.project import ConfigError, parse_config
+from pipeline_init.config.project import ConfigError, ConfigWarning, parse_config
 from pipeline_init.config.rulesets import Ruleset, RulesetError, load_ruleset
 from pipeline_init.errors import ConflictError, PipelineInitError
 from pipeline_init.init import add_missing_folders, init_project, render_config
@@ -149,6 +151,68 @@ def test_render_config(ruleset_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("relative_argument", [False, True])
+def test_init_records_ruleset_file_relative_to_config(
+    tmp_path: Path,
+    ruleset_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shared: bool,
+    relative_argument: bool,
+) -> None:
+    target = tmp_path / "projects" / "sample"
+    file = (tmp_path / "shared" if shared else target / "rules") / "studio.toml"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(ruleset_path.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    argument = str(file.relative_to(tmp_path)) if relative_argument else str(file)
+    init_project(target, "sample", argument, [])
+    data = tomllib.loads((target / "pipeline.toml").read_text(encoding="utf-8"))
+    expected = "../../shared/studio.toml" if shared else "rules/studio.toml"
+    assert data["project"]["ruleset_file"] == expected
+    assert "\\" not in data["project"]["ruleset_file"]
+
+
+def test_init_records_absolute_file_when_relpath_fails(
+    tmp_path: Path,
+    ruleset_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def different_drive(*args: object, **kwargs: object) -> str:
+        raise ValueError("path is on another drive")
+
+    target = tmp_path / "project"
+    with monkeypatch.context() as patch:
+        patch.setattr(os.path, "relpath", different_drive)
+        init_project(target, "sample", str(ruleset_path), [])
+    data = tomllib.loads((target / "pipeline.toml").read_text(encoding="utf-8"))
+    assert data["project"]["ruleset_file"] == ruleset_path.resolve().as_posix()
+
+
+@pytest.mark.parametrize("name", ["generic", "game-ue"])
+def test_init_bundled_config_bytes_unchanged(tmp_path: Path, name: str) -> None:
+    target = tmp_path / "project"
+    init_project(target, "sample", name, ["houdini"])
+    assert (target / "pipeline.toml").read_bytes() == (
+        '[pipeline]\nschema_version = "1.0"\n\n[project]\nname = "sample"\n'
+        f'ruleset = "{name}"\nruleset_version = "0.2.0"\n'
+        "\n[dcc.houdini]\nenabled = true\n"
+    ).encode()
+
+
+def test_add_missing_finds_recorded_ruleset_file(tmp_path: Path, ruleset_path: Path) -> None:
+    target = tmp_path / "project"
+    init_project(target, "sample", str(ruleset_path), [])
+    before = (target / "pipeline.toml").read_bytes()
+    ruleset_path.write_text(
+        ruleset_path.read_text(encoding="utf-8") + '[layout]\nfolders = ["shared-assets"]\n',
+        encoding="utf-8",
+    )
+    add_missing_folders(target, None)
+    assert (target / "shared-assets").is_dir()
+    assert (target / "pipeline.toml").read_bytes() == before
+
+
 def test_render_config_escaped_name(ruleset_path: Path) -> None:
     name: str = 'a"b\\c木'
     assert parse_config(render_config(name, load_ruleset(ruleset_path), [])).name == name
@@ -160,7 +224,7 @@ def test_init_nested_target(tmp_path: Path, ruleset_path: Path) -> None:
     result: CommandResult = init_project(target, "sample-game", str(ruleset_path), ["unreal"])
     assert target.is_dir()
     assert config.read_text(encoding="utf-8") == render_config(
-        "sample-game", load_ruleset(ruleset_path), ["unreal"]
+        "sample-game", load_ruleset(ruleset_path), ["unreal"], "../../ruleset.toml"
     )
     assert b"\r" not in config.read_bytes()
     assert result.exit_code == 0
@@ -336,7 +400,7 @@ def test_add_missing_folders(tmp_path: Path, ruleset_path: Path, state: str) -> 
     init_project(target, "sample-game", str(ruleset_path), [])
     config: bytes = (target / "pipeline.toml").read_bytes()
     ruleset_path.write_text(
-        ruleset_path.read_text(encoding="utf-8").replace('version = "1.0.0"', 'version = "2.0.0"')
+        ruleset_path.read_text(encoding="utf-8").replace('version = "1.0.0"', 'version = "1.0.1"')
         + '[layout]\nfolders = ["assets/characters", "docs"]\n',
         encoding="utf-8",
     )
@@ -344,7 +408,10 @@ def test_add_missing_folders(tmp_path: Path, ruleset_path: Path, state: str) -> 
     if state == "existing":
         (target / "docs").mkdir()
     missing: list[Path] = [path for path in folders if not path.exists()]
-    result: CommandResult = add_missing_folders(target, str(ruleset_path), dry_run=state == "dry")
+    with pytest.warns(ConfigWarning, match=r"1\.0\.0.*1\.0\.1"):
+        result: CommandResult = add_missing_folders(
+            target, str(ruleset_path), dry_run=state == "dry"
+        )
     assert result.exit_code == 0
     assert result.data == {"dry_run": state == "dry", "created": list(map(str, missing))}
     action: str = "would create" if state == "dry" else "created"
@@ -352,7 +419,8 @@ def test_add_missing_folders(tmp_path: Path, ruleset_path: Path, state: str) -> 
     assert all(path.is_dir() == (state != "dry") for path in missing)
     assert (target / "pipeline.toml").read_bytes() == config
     if state != "dry":
-        result = add_missing_folders(target, str(ruleset_path))
+        with pytest.warns(ConfigWarning, match=r"1\.0\.0.*1\.0\.1"):
+            result = add_missing_folders(target, str(ruleset_path))
         assert result.exit_code == 0
         assert result.data == {"dry_run": False, "created": []}
         assert result.text == "nothing to add"
@@ -365,6 +433,7 @@ def test_add_missing_folders(tmp_path: Path, ruleset_path: Path, state: str) -> 
         pytest.param("conflict", ConflictError, "docs", id="file-conflict"),
         pytest.param("missing", ConfigError, "pipeline.toml", id="missing-config"),
         pytest.param("mismatch", RulesetError, "ruleset", id="name-mismatch"),
+        pytest.param("version", RulesetError, "project.ruleset_version", id="major-mismatch"),
     ],
 )
 def test_add_missing_errors(
@@ -390,6 +459,11 @@ def test_add_missing_errors(
             ruleset_path.read_text(encoding="utf-8").replace('"game-ue"', '"other"'),
             encoding="utf-8",
         )
+    if state == "version":
+        ruleset_path.write_text(
+            ruleset_path.read_text(encoding="utf-8").replace('"1.0.0"', '"2.0.0"'),
+            encoding="utf-8",
+        )
     before: dict[Path, bytes] = {path: path.read_bytes() for path in target.iterdir()}
     with pytest.raises(error_type) as error:
         add_missing_folders(target, str(ruleset_path))
@@ -404,12 +478,18 @@ def test_add_missing_custom_ruleset_without_file(tmp_path: Path, ruleset_path: P
         encoding="utf-8",
     )
     init_project(target, "custom-project", str(ruleset_path), [])
+    config = target / "pipeline.toml"
+    config.write_text(
+        render_config("custom-project", load_ruleset(ruleset_path), []),
+        encoding="utf-8",
+    )
     with pytest.raises(RulesetError) as error:
         add_missing_folders(target, None)
     assert error.value.source == str(target / "pipeline.toml")
     assert error.value.location == "project.ruleset"
     assert error.value.reason == (
         "'custom' is not a bundled ruleset; pass its file with --ruleset or ruleset="
+        " or set project.ruleset_file"
     )
 
 
