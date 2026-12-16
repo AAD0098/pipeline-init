@@ -1,6 +1,8 @@
 """Provide the command-line entry point and error boundary."""
 
 import argparse
+import errno
+import os
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -9,6 +11,8 @@ from pathlib import Path
 from typing import get_args
 
 from pipeline_init import __version__
+from pipeline_init.api import load
+from pipeline_init.check import check_paths
 from pipeline_init.config.project import DCC_NAMES
 from pipeline_init.errors import ConflictError, PipelineInitError
 from pipeline_init.init import add_missing_folders, init_project
@@ -19,6 +23,7 @@ from pipeline_init.output import (
     error_details,
     render_json,
 )
+from pipeline_init.report import build_report
 
 
 class ExitCode(IntEnum):
@@ -56,7 +61,71 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument("--dcc", action="append", choices=DCC_NAMES, help="enable a DCC")
     init.add_argument("--dry-run", action="store_true", help="show planned paths without writing")
+    check = commands.add_parser("check", help="check file names and placement without writing")
+    check.add_argument("--ruleset", help="bundled ruleset name or a .toml file")
+    check.add_argument(
+        "paths", nargs="+", metavar="PATH", help="file paths relative to cwd or absolute"
+    )
     return parser
+
+
+def _safe_text(text: str) -> str:
+    escaped = "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return escaped.encode(encoding, "backslashreplace").decode(encoding)
+
+
+def _check_command(
+    paths: Sequence[str], ruleset: str | None, parser: argparse.ArgumentParser
+) -> CommandResult:
+    project = load(".", ruleset=ruleset)
+    relative_paths = []
+    for argument in paths:
+        path = Path(os.path.abspath(argument))
+        # os.path.isdir answers False for unusable names, where Path.is_dir may raise.
+        if os.path.isdir(path):
+            parser.error(_safe_text(f"{argument}: pass files, not directories"))
+        try:
+            relative = path.relative_to(project.root)
+        except ValueError:
+            for ancestor in reversed(path.parents):
+                try:
+                    matches_root = os.path.samefile(ancestor, project.root)
+                except OSError:
+                    continue
+                if matches_root:
+                    relative = path.relative_to(ancestor)
+                    break
+            else:
+                # A link into a subfolder has no ancestor that is the root; follow it.
+                resolved = Path(os.path.realpath(path.parent)) / path.name
+                try:
+                    relative = resolved.relative_to(os.path.realpath(project.root))
+                except ValueError:
+                    parser.error(_safe_text(f"{argument}: path is outside the project root"))
+        converted = relative.as_posix()
+        if "\\" in converted:
+            parser.error(_safe_text(f"{argument}: backslashes are not supported in file paths"))
+        relative_paths.append(converted)
+    findings = check_paths(project.ruleset, relative_paths)
+    lines = [_safe_text(f"{item.path}: {item.rule_id} {item.message}") for item in findings]
+    lines.append(f"{len(findings)} errors" if findings else "No problems found")
+    return CommandResult(
+        int(bool(findings)), "\n".join(lines), build_report(project.config.name, findings)
+    )
+
+
+def _print_output(text: str) -> None:
+    try:
+        print(text)
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except OSError as error:
+        # A closed pipe is EPIPE (BrokenPipeError), but EINVAL on Windows.
+        if not isinstance(error, BrokenPipeError) and error.errno != errno.EINVAL:
+            raise
+        with open(os.devnull, "w", encoding="utf-8") as stream:
+            os.dup2(stream.fileno(), sys.stdout.fileno())
 
 
 def _print_json(
@@ -67,7 +136,8 @@ def _print_json(
     error: dict[str, str | None] | None,
 ) -> None:
     if output_format == "json":
-        print(render_json(name, exit_code, result, error))
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        _print_output(render_json(name, exit_code, result, error, encoding=encoding))
 
 
 def run(
@@ -81,7 +151,7 @@ def run(
     try:
         result = command()
         if output_format == "human" and result.text:
-            print(result.text)
+            _print_output(result.text)
         _print_json(name, output_format, result.exit_code, result.data, None)
         return result.exit_code
     except PipelineInitError as error:
@@ -109,6 +179,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command is None:
         parser.print_usage(sys.stderr)
         return ExitCode.USAGE
+    if args.command == "check":
+        return run(
+            "check",
+            lambda: _check_command(args.paths, args.ruleset, parser),
+            debug=args.debug,
+            output_format=args.output_format,
+        )
     if args.add_missing:
         if args.name is not None or args.dcc is not None:
             parser.error("--name and --dcc cannot be used with --add-missing")
