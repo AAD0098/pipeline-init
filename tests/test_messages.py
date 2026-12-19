@@ -31,6 +31,8 @@ def test_catalog_integrity() -> None:
         if key != "check.join":
             assert any(ord(char) > 127 for char in templates["ja"]), key
         assert "ディレクトリ" not in templates["ja"], key
+        assert "規則セット" not in templates["ja"], key
+        assert "セマンティックバージョン" not in templates["ja"], key
 
 
 def test_messages_are_english_strings() -> None:
@@ -203,6 +205,8 @@ def test_catalog_keys_match_source_calls() -> None:
             assert node.args and isinstance(node.args[0], ast.Constant), str(path)
             key = node.args[0].value
             assert isinstance(key, str) and key in messages.CATALOG, (path, node.lineno, key)
+            provided = {keyword.arg for keyword in node.keywords}
+            assert _fields(messages.CATALOG[key]["en"]) <= provided, (path, node.lineno, key)
             used.add(key)
     assert used == set(messages.CATALOG)
 
