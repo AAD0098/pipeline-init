@@ -6,6 +6,7 @@ Beta features are complete except for real-DCC acceptance checks.
 IF-004 discovery, initialization, and the Houdini, Unreal Engine, and Blender adapters are implemented.
 FR-012 version-control examples and IF-005 input are implemented; real Perforce checks are pending.
 IF-003 report output and IF-005 standard-input path lists are implemented.
+FR-013 command messages support English and Japanese; a later release migrates the remaining configuration and ruleset error reasons.
 The public Python API and bundled rulesets are available; see the [README](../README.md).
 
 ## Purpose and scope
@@ -64,7 +65,7 @@ Runtime dependencies remain empty because the reader must run inside Python bund
 with Unreal Engine, Houdini, and Blender without installing external packages.
 TOML is read using standard-library `tomllib`; paths use `pathlib`.
 [Layer tests](../tests/test_layers.py) enforce imports from entry to application to core.
-Core modules are `config`, `frozen`, `errors`, `rollback`, `schemas`, and `output`;
+Core modules are `config`, `frozen`, `errors`, `rollback`, `schemas`, `messages`, and `output`;
 application modules include `init`, `registry`, `api`, `doctor`, and `schema_export`; entry modules are `cli`, `__main__`, and the package initializer.
 The initializer imports only the public API. DCC SDK and version-control imports are forbidden.
 Static adapter imports are forbidden outside the adapter package; `registry` loads selected factories by name.
@@ -207,6 +208,51 @@ Missing parents are usage errors (exit 2); parent folders are never created.
 Human output is `Wrote <path>`; JSON uses IF-002 with `{"name": NAME, "path": FILE}`.
 Unusable output paths, permission errors, and overlong names exit 2; other I/O failures exit 5.
 Success exits 0 and unexpected internal failures exit 5.
+
+### FR-013: Message language
+
+The core `messages` module imports only the standard library. `CATALOG` maps stable keys
+such as `check.summary` to English and Japanese `str.format` templates with identical named fields.
+`msg()` returns a `Msg`, a `str` subclass whose value is always the English text.
+It keeps the key and stringified parameters; braces in parameter values are never parsed again.
+Nested messages retain their keys separately, allowing truncated collision lists and composed
+reasons to render in Japanese while `.params` remains a mapping of strings.
+Equality, hashing, f-strings, exception strings, and JSON serialization retain English behavior.
+Plain strings and unknown message keys render unchanged as an English fallback.
+
+`CommandResult.from_lines()` retains each line's message fragments and lazily caches the compatible
+English `.text` on first access; `render_human()` translates those fragments before joining and escaping them.
+Only the CLI selects a language and applies it only to human output. Each `run` resolves it
+once and shares it with its usage parser; errors before `run` resolve it separately in
+`_Parser.error`, which caches its selection on that parser.
+JSON results, errors, IF-003 reports, raw schemas, and Python API strings remain English.
+The error frame keeps `error:`, source, and location, translating only a structured reason.
+Doctor check IDs and severity tokens remain English. Each human stdout text, stderr error line,
+or argparse error falls back to English when its Japanese rendering cannot be strictly encoded
+by the destination stream. UTF-8, cp932, and euc-jp retain Japanese; ASCII, Latin-1, and cp1252
+fall back to English. An unspecified encoding uses UTF-8. Unencodable path characters still
+use `backslashreplace`; control characters are escaped.
+
+A nonempty `PIPELINE_INIT_LANG` wins. Otherwise the first nonempty `LC_ALL`, `LC_MESSAGES`,
+or `LANG` decides. All four use one helper: lowercase, remove `.encoding` and `@modifier`,
+then take the language before `_` or `-`. Exactly `ja` or `japanese` selects Japanese;
+all other values, including `jav_ID`, `jam_JM`, `jaa`, and `C`, select English.
+`LANGUAGE` is not read. If none exists on Windows, `GetUserDefaultUILanguage` supplies the
+Windows display language through ctypes: `(langid & 0x3FF) == 0x11` selects Japanese.
+The regional format is not queried; any failure defaults to English.
+Other systems default to English without environment settings.
+Argparse help, usage, and its own diagnostics remain English. Argparse error text is unchanged
+except that control characters are now escaped; application-written usage reasons are translated.
+
+The current release adds the mechanism and command-owned text in check, doctor, init,
+bump, schema, and CLI diagnostics, including baseline and exception findings.
+A later release migrates the remaining configuration and ruleset error reasons, including
+token, naming, template, exception, and baseline parser reasons. These currently remain
+plain English strings.
+Gettext was rejected because it requires a compile step and package data.
+A regex phrase table was rejected because matching dynamic English sentences is fragile.
+Catalog integrity, AST key usage, locale selection with fake Windows APIs, arbitrary parameter
+text, cross-language JSON byte identity, and ASCII streams are covered by tests.
 
 ### IF-003: Shared report format
 
