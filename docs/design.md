@@ -4,7 +4,8 @@ Implemented: IF-001 project configuration, including optional `project.ruleset_f
 and IF-002 JSON results and exit codes for `init`, `check`, `bump`, `doctor`, and file schema exports.
 Beta features are complete except for real-DCC acceptance checks.
 IF-004 discovery, initialization, and the Houdini, Unreal Engine, and Blender adapters are implemented.
-IF-003 and IF-005 are described below.
+FR-012 version-control examples and IF-005 input are implemented; real Perforce checks are pending.
+IF-003 report output and IF-005 standard-input path lists are implemented.
 The public Python API and bundled rulesets are available; see the [README](../README.md).
 
 ## Purpose and scope
@@ -296,9 +297,47 @@ existing regular output files; output symlinks and directories remain conflicts.
 
 ### IF-005: Standard-input path lists
 
-`check --stdin` will accept one path per line.
-Adding `-z` selects NUL delimiters for unambiguous path lists, including paths with spaces.
-Git pre-commit hooks and Perforce triggers convert their inputs to this contract.
+`check --stdin` accepts one path per line; `-z` selects NUL delimiters, preserving newlines.
+GitHub Actions and Perforce convert their inputs to this common contract.
+
+### FR-012: Version control integration
+
+Integration stays outside `src/`: hook metadata, an inactive workflow example, and a
+stdlib-only Perforce script reuse the existing CLI without changing its behavior.
+The pre-commit staged hook uses argv for existing staged files and symlinks; the manual hook uses `--all`.
+Both require pre-commit 3.2.0+ and a Python 3.11+ hook environment; users can set
+`language_version` in their configuration.
+Both discover configuration upward from the Git root cwd. Leading `-` arguments fail closed
+with exit 2. GitHub Actions filters deletions from NUL-separated diffs, fetches full history,
+passes the base ref through an environment variable, and pins actions to the CI SHAs.
+The changed-files step uses `shell: bash` for `-eo pipefail`; equivalent README commands
+start with `set -o pipefail` so failed diffs block the check.
+The unpinned Git install URL tracks the default branch; once released, pin to
+`git+https://github.com/nokgc333/pipeline-init@<tag>`.
+Schedule and dispatch events run `--all`.
+
+The Perforce trigger reads all `p4 -G describe -s` marshal records, filters deleted actions
+and depot roots by component boundary, and checks project-relative names without a workspace.
+It preserves newline characters using NUL delimiters and sets cwd to the server configuration
+copy. Both command options use POSIX shlex splitting and argv lists, never a shell.
+Findings appear on stdout; operational failures block with one prefixed diagnostic line.
+The depot root must start with `//` (usage exit 2); trailing `/` and `...` are optional.
+Root matching is case-sensitive, including on case-insensitive servers: use the stored case.
+Only `%40`, `%23`, `%2A`, and `%25` are decoded, case-insensitively in one pass, before
+matching and building relative paths; `%2540` becomes `%40`.
+Empty changes, only ignored actions, or a successful checker return 0. Surviving files
+with no root match block as a misconfigured root. Other results block with 1.
+Describe error data is flattened and truncated to 200 characters; failed p4 calls include
+the first stderr line when present. `--timeout` is a finite positive float, default 60 seconds,
+applied to both subprocess calls; timeouts block. The checker inherits `os.environ` with
+`PYTHONUTF8=1` for UTF-8 stdin. Connection options can be passed via
+`--p4 "p4 -p %serverport% -u svc_pipeline"`; the trigger-table variable example is unverified
+on a real server.
+Argparse retains its normal help and usage exits.
+NFR-001 recovery removes the hook configuration/uninstalls pre-commit, or removes the
+Perforce trigger line. Emergency bypass policy belongs to the team.
+Tests use a temporary Git repository and Python fake commands emitting real marshal output.
+Real Perforce and DCC acceptance remain the user's responsibility; no real server was tested.
 
 ## Safety principles
 
