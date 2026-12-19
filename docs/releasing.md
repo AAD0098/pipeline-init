@@ -1,0 +1,42 @@
+# Releasing
+
+Publishing uses PyPI Trusted Publishing (no API token is stored). The workflow
+[`release.yml`](../.github/workflows/release.yml) runs only when a GitHub Release is published.
+
+## One-time setup (maintainer)
+
+1. On PyPI (with a 2FA-protected account), check that the name `pipeline-init` is still free, then add a
+   *pending publisher*: owner `nokgc333`, repository `pipeline-init`, workflow `release.yml`,
+   environment `pypi`. The name is reserved only when the first publish succeeds, which also turns
+   the pending publisher into a normal one.
+2. On GitHub, create the repository environment `pypi` with a required reviewer and a deployment
+   restriction to tags matching `v*`, because an upload cannot be undone.
+
+## Each release
+
+1. Open a `chore: release vX.Y.Z` pull request that sets `version` in `pyproject.toml`, runs `uv lock`
+   and commits `uv.lock` (CI uses `uv sync --locked`), and replaces the `rev: v0.1.0` placeholder in
+   the pre-commit examples of the README files. Merge it after CI is green. Leave the
+   "not on PyPI yet" install text for the follow-up in step 5.
+2. Confirm CI on `main` is green for the merge commit.
+3. Create the release from that commit:
+
+   ```bash
+   gh release create vX.Y.Z --target <SHA> --title vX.Y.Z --generate-notes --latest
+   ```
+
+   For a pre-release tag such as `vX.Y.ZrcN`, `pyproject.toml` must contain the same string without `v`,
+   and `--latest` must not be used.
+4. The workflow checks that the commit is on `main` and that the tag equals `v` plus the
+   `pyproject.toml` version, builds the sdist and wheel with `uv build`, and publishes them after the
+   `pypi` environment is approved.
+5. After a verified first publish, open a follow-up pull request that replaces the Git install prefix
+   in the README files with `uvx pipeline-init`.
+
+## When something fails
+
+The Release and its tag already exist before the workflow runs, so a failed check publishes nothing
+to PyPI but leaves the Release behind. A transient upload failure can be retried with "Re-run failed
+jobs". A tag or version mismatch cannot be fixed by re-running: release again with the next patch
+version. Deleting a Release or tag is a maintainer decision, and a published PyPI version cannot be
+replaced.
