@@ -143,7 +143,13 @@ it returns `None` when no rule applies.
 a whole-segment `**` matches zero or more segments. Patterns without `/` match at any depth.
 Matching is case-sensitive and covers the whole supplied path.
 `is_excluded(path)` queries these rules; filesystem checking remains planned.
-The matcher tracks segment states in one pass, so time is linear in path length for a fixed pattern.
+Matching has no exponential or high-degree backtracking. Within one segment the cost is at most
+the product of the segment length and the pattern segment length, and across segments it grows
+with the number of path segments times the number of pattern segments.
+Pattern length is not capped, so a very long pattern segment is slower than a short one.
+The former per-segment regular expressions could trigger polynomial backtracking with
+multiple `*` wildcards. An iterative wildcard matcher now remembers only the most recent star,
+and consecutive stars within a segment collapse at compile time.
 See [ruleset parsing and matching](../src/pipeline_init/config/rulesets.py).
 
 Draft 2020-12 JSON Schemas describe the TOML data models:
