@@ -35,9 +35,11 @@ Run these commands from a scratch directory where `sample-game` does not exist.
 
 ```sh
 uvx pipeline-init init sample-game --name sample-game --ruleset game-ue --dcc unreal
-cat sample-game/pipeline.toml
+cd sample-game
+uvx pipeline-init check assets/props/Tree_Model_v3.blend
 ```
-The `init` output below is trimmed. The following block is the created configuration.
+
+The `init` output is trimmed here:
 
 ```text
 created sample-game
@@ -45,6 +47,18 @@ created sample-game/assets
 ...
 created sample-game/pipeline.toml
 ```
+
+The `check` command finds the badly named file, prints a suggestion, and exits with code `1`.
+Only file names are checked, so the file does not need to exist:
+
+```text
+assets/props/Tree_Model_v3.blend: PI-N001 File name does not match the template {asset}_{task}_v{version}.{ext}: 'Tree_Model_v3.blend': does not match '{asset}_{task}_v{version}.{ext}'
+  suggestion: assets/props/tree_model_v003.blend
+1 errors
+```
+
+Use the suggested name and the same command prints `No problems found` with exit code `0`.
+The configuration that `init` created is `sample-game/pipeline.toml`:
 
 ```toml
 [pipeline]
@@ -105,12 +119,14 @@ PIPELINE_INIT_LANG=ja pipeline-init check assets/tree_model_v001.blend --ruleset
 ```
 
 ```text
-error: missing: ruleset: 不明な同梱規則セット。使用可能: game-ue, generic
+error: missing: ruleset: 不明な同梱ルールセット。使用可能: game-ue, generic
 ```
 
 ## Check files
 
 After the quickstart, run from inside `sample-game`. Global options precede `check`.
+The sections below write `pipeline-init`; with `uvx`, prefix each command with `uvx`, or install once
+with `uv tool install pipeline-init`.
 Only file names are checked, so these files do not need to exist.
 
 ```sh
@@ -126,7 +142,7 @@ add `-z` for NUL-separated paths, preserving embedded newlines. Empty items are 
 It skips hidden, excluded, and symlinked directories. File symlinks are checked by name.
 An unreadable directory stops the scan with exit code `3`.
 
-For example, with `game-ue`, this command exits with code `1` and includes the suggestion below.
+As the quickstart showed, with `game-ue` this command exits with code `1` and includes the suggestion below.
 Suggestions pass the same checks and do not match another input path. Files are not renamed.
 
 ```sh
@@ -464,7 +480,7 @@ and preserves existing regular files, including user edits. Output symlinks and 
 
 ## Python API
 
-Run this after the quickstart, from the same directory.
+Run this after the quickstart, from the directory that contains `sample-game` (`cd ..` first).
 `load()` finds the nearest `pipeline.toml` in the starting directory or its parents.
 `parse()` reads the final path component. Token values, including versions, are strings.
 
