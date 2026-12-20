@@ -480,6 +480,40 @@ CATALOG: dict[str, dict[str, str]] = {
         "en": "{name}: invalid pattern: {detail}",
         "ja": "{name}: 無効なパターン: {detail}",
     },
+    "tokens.unsafe_token_pattern": {
+        "en": "token {name}: pattern may take excessive time ({reason}); "
+        "rewrite it to avoid that risk",
+        "ja": "トークン {name}: パターンの処理に過大な時間がかかる可能性あり ({reason})。"
+        "この危険を避けるように書き直してください",
+    },
+    "tokens.pattern_consecutive_optional": {
+        "en": "consecutive optional elements in repetition",
+        "ja": "繰り返し内の連続する省略可能な要素",
+    },
+    "tokens.pattern_too_long": {
+        "en": "token {name}: pattern exceeds {maximum} characters",
+        "ja": "トークン {name}: パターンが {maximum} 文字を超過",
+    },
+    "tokens.pattern_too_deep": {
+        "en": "pattern nesting is too deep",
+        "ja": "パターンの入れ子が深すぎる",
+    },
+    "tokens.pattern_nested_repeat": {
+        "en": "nested repetition",
+        "ja": "入れ子の繰り返し",
+    },
+    "tokens.pattern_alternatives": {
+        "en": "overlapping or empty alternatives in repetition",
+        "ja": "繰り返し内の重なる選択肢または空の選択肢",
+    },
+    "tokens.pattern_many_repeats": {
+        "en": "more than {maximum} unbounded repetitions",
+        "ja": "上限のない繰り返しが {maximum}個を超過",
+    },
+    "tokens.pattern_backreference": {
+        "en": "backreference",
+        "ja": "後方参照",
+    },
     "tokens.name_options": {
         "en": "{name}: NAME requires empty values and no width",
         "ja": "{name}: NAME には空の values が必要。width は指定不可",
