@@ -11,12 +11,19 @@ from pathlib import Path
 from pipeline_init.config.names import NameRule, NameRuleError
 from pipeline_init.config.project import ConfigWarning, ProjectConfig
 from pipeline_init.config.templates import TemplateError, parse_template
-from pipeline_init.config.tokens import Token, TokenKind, unsafe_path_reason
+from pipeline_init.config.tokens import (
+    MAX_PATH_BYTES,
+    MAX_SEGMENT_BYTES,
+    Token,
+    TokenKind,
+    unsafe_path_reason,
+)
 from pipeline_init.errors import PipelineInitError
 from pipeline_init.frozen import FrozenDict
 from pipeline_init.messages import msg
 
 BUNDLED_RULESETS: tuple[str, ...] = ("game-ue", "generic")
+MAX_GLOB_LENGTH = 1024
 _FOLDER_PATTERN = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")
 
 
@@ -57,14 +64,18 @@ class Ruleset:
 
     def is_excluded_tree(self, path: str) -> bool:
         """Return True if the path or one of its parent folders matches an exclusion pattern."""
-        parts = path.split("/")
+        parts = _glob_path_parts(path, leading_only=True)
+        if parts is None:
+            return False
         return any(
             _glob_matches(pattern, parts, any_prefix=True) for pattern in self._exclude_patterns
         )
 
     def is_excluded(self, path: str) -> bool:
         """Return True if any pattern matches a project-relative POSIX file or folder path."""
-        parts = path.split("/")
+        parts = _glob_path_parts(path)
+        if parts is None:
+            return False
         return any(_glob_matches(pattern, parts) for pattern in self._exclude_patterns)
 
     def allowed_extensions(self, folder: str) -> tuple[str, ...] | None:
@@ -143,7 +154,32 @@ def compile_glob(pattern: str) -> _Glob:
 
 def glob_matches(pattern: _Glob, path: str) -> bool:
     """Match an entire POSIX path using the exclusion glob syntax."""
-    return _glob_matches(pattern, path.split("/"))
+    parts = _glob_path_parts(path)
+    if parts is None:
+        return False
+    return _glob_matches(pattern, parts)
+
+
+def _glob_path_parts(path: str, *, leading_only: bool = False) -> list[str] | None:
+    """Return bounded path segments, optionally keeping the valid leading run."""
+    if leading_only:
+        # A character is at least one byte, so a longer tail cannot change the leading run.
+        path = path[: MAX_PATH_BYTES + 1]
+    elif len(path) > MAX_PATH_BYTES:
+        return None
+    try:
+        encoded = path.encode("utf-8", errors="surrogateescape")
+    except UnicodeEncodeError:
+        encoded = path.encode("utf-8", errors="surrogatepass")
+    parts: list[str] = []
+    total = 0
+    for index, (part, segment) in enumerate(zip(path.split("/"), encoded.split(b"/"), strict=True)):
+        size = len(segment)
+        total += size + (index > 0)
+        if size > MAX_SEGMENT_BYTES or total > MAX_PATH_BYTES:
+            return parts if leading_only and parts else None
+        parts.append(part)
+    return parts
 
 
 def _glob_matches(glob: _Glob, parts: list[str], *, any_prefix: bool = False) -> bool:
@@ -181,6 +217,8 @@ def _glob_matches(glob: _Glob, parts: list[str], *, any_prefix: bool = False) ->
 
 def glob_validation_reason(pattern: str) -> str | None:
     """Return the validation error for a project-relative exclusion glob, if any."""
+    if len(pattern) > MAX_GLOB_LENGTH:
+        return msg("ruleset.glob_length", max_length=MAX_GLOB_LENGTH)
     segments = pattern.split("/")
     reason = None
     if not pattern:
