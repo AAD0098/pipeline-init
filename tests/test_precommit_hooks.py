@@ -114,6 +114,8 @@ def test_readme_integration_commands_match() -> None:
 
 
 class _ReadmeHTMLParser(HTMLParser):
+    """Collect anchor and image destinations from README markup."""
+
     def __init__(self) -> None:
         super().__init__()
         self.targets: list[str] = []
@@ -139,11 +141,7 @@ def _readme_targets(text: str) -> list[str]:
 
 
 def _relative_links(targets: list[str]) -> list[str]:
-    return [
-        url
-        for url in targets
-        if not url.startswith(("https://", "http://", "#", "mailto:"))
-    ]
+    return [url for url in targets if not url.startswith(("https://", "http://", "#", "mailto:"))]
 
 
 @pytest.mark.parametrize(
@@ -157,6 +155,7 @@ def _relative_links(targets: list[str]) -> list[str]:
     ],
 )
 def test_relative_readme_links(markup: str) -> None:
+    """Reject relative links while accepting their absolute equivalents."""
     assert _relative_links(_readme_targets(markup)) == ["docs/guide.md"]
     absolute = markup.replace("docs/guide.md", "https://example.org/guide")
     assert not _relative_links(_readme_targets(absolute))
